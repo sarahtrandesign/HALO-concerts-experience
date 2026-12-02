@@ -7843,7 +7843,43 @@ let cineWalkDt = 1 / 60; // real seconds since the last frame (set by loop(); lo
 /* The local character: a smooth matte light-grey mannequin (big round head, no face, rounded torso, stubby arms with mitten hands,
    short legs, rounded shoes) holding a softly glowing hexagon lightstick in its right hand. Built from primitives, no external model.
    Faces local +z; its right hand is on the -x side. Pivots at hips / shoulders / elbows / knees drive the walk cycle, idle beat bob and jump pose. */
-class CinemaMannequin {
+/* The local walker in HALO: the same full-body 3D figure as the original EXhOrizon dot site (class Avatar),
+   driven by the cinema's own walk / run / jump physics. Dances come from Avatar itself (same clips, same clock). */
+class CinemaBodyWalker {
+  constructor(color) {
+    const av = this.av = new Avatar('', color, true);
+    this.g = av.g; this.g.name = 'cinema-walker'; this.g.userData.cinema = true; this.g.visible = false;
+    if (av.label) av.label.visible = false;   // no name tag over your own head in the cinema
+    av.ringMat.visible = false;              // the venue's floor ring drew through the chairs; a soft contact shadow is used instead
+    this.headMat = av.glowMat; this.haloMat = av.ringMat;
+    const cvs = document.createElement('canvas'); cvs.width = cvs.height = 64; const cx = cvs.getContext('2d'), gr = cx.createRadialGradient(32, 32, 3, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(0,0,0,.6)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); cx.fillStyle = gr; cx.fillRect(0, 0, 64, 64);
+    this.shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cvs), transparent: true, depthWrite: false, toneMapped: false }));
+    this.shadow.renderOrder = 2; this.shadow.visible = false;
+    this.wasGrounded = true;
+  }
+  get dance() { return this.av.dance; }
+  setDance(id, start) { this.av.setDance(id, start); }
+  applyDance() {}
+  setName() {}
+  setColor(c) { glowify(this.headMat.color.set(c), HAND_LEVEL); }
+  hide() { this.g.visible = false; this.shadow.visible = false; }
+  /* called after the group has been placed for this frame: Avatar.update animates the body (walk cycle, idle sway, dance),
+     then the cinema's own position and height are put back, since Avatar would snap the figure to the KSPO floor */
+  pose(dt, t, v, grounded, vy, land, now = performance.now()) {
+    const av = this.av, g = this.g, x = g.position.x, y = g.position.y, z = g.position.z, ry = g.rotation.y;
+    if (this.wasGrounded && !grounded && vy > 0) av.jumpT = now;       // take-off: the original arms-up hop pose
+    if (grounded && !this.wasGrounded) av.jumpT = Math.min(av.jumpT, now - 700);
+    this.wasGrounded = grounded;
+    av.pos.set(x, 0, z); av.rot = ry;
+    av.update(dt, now, t);
+    g.position.set(x, y, z); g.rotation.y = ry;
+    const jt = (now - av.jumpT) / 1000, jk = jt >= 0 && jt < .7 ? Math.sin(jt / .7 * Math.PI) : 0;
+    av.root.position.y -= jk * 1.3;   // the cinema physics already lifts the body; keep only the pose
+  }
+}
+
+class CinemaMannequin { // previous procedural walker, kept for reference (no longer used)
   constructor(color) {
     const g = this.g = new THREE.Group(); g.name = 'cinema-mannequin'; g.userData.cinema = true; g.visible = false;
     const skin = new THREE.MeshStandardMaterial({ color: '#cfd2d4', roughness: .6, metalness: 0, emissive: '#2b3033', emissiveIntensity: .45 });
@@ -8193,10 +8229,10 @@ function roomStickColorAt(x, z, out) {
   return cinePalAt(pal, p, out);
 }
 function ensureCinemaAvatar() { // the local cinema walker is the procedural mannequin (peers still use the Avatar class)
-  if (!cinemaWalkers.local) cinemaWalkers.local = new CinemaMannequin(stickColor);
+  if (!cinemaWalkers.local) cinemaWalkers.local = new CinemaBodyWalker(stickColor);
   // your own stick is on the same central lighting desk as the room and the KSPO crowd: it follows the cue palette
   const W = cinemaWalkers.local, wp = W.g.position; roomStickColorAt(wp.x, wp.z, _myStickCol);
-  glowify(W.headMat.color.copy(_myStickCol), STICK_LEVEL); W.haloMat.color.copy(W.headMat.color);
+  glowify(W.headMat.color.copy(_myStickCol), HAND_LEVEL); W.haloMat.color.copy(W.headMat.color);
   return W;
 }
 function cinemaPeerSpot(av) {
@@ -8210,9 +8246,7 @@ function syncCinemaAvatars(dt, now, t) {
   local.g.visible = show; local.shadow.visible = show; // hidden in first person
   local.g.position.set(P.x, M.vis, P.z); local.g.rotation.y = M.face;
   const lift = clamp((M.feet - M.under) / 2.5, 0, .7); local.shadow.position.set(P.x, M.under + .02, P.z); local.shadow.scale.setScalar(.95 * (1 - lift)); local.shadow.material.opacity = 1 - lift;
-  local.rig.position.set(0, local.HIP, 0);
-  if (local.danceJ) for (const j of Object.values(local.danceJ)) j.rotation.set(0, 0, 0); // start each frame from rest, so a finished dance leaves no twist behind
-  local.pose(dt, t, M.speed, M.grounded, M.vy, M.land);
+  local.pose(dt, t, M.speed, M.grounded, M.vy, M.land, now);
   if (local.dance && (M.speed > .6 || !M.grounded)) { local.setDance('', 0); if (ride.walking) renderRide(); }
   local.applyDance(dt);
   for (const p of peers.values()) {
